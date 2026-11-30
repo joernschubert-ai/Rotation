@@ -12,13 +12,11 @@ export function engineDataIssues(data: any): string[] {
     if (!positive(data.indices?.[key]?.value)) issues.push(`${key}_CURRENT_MISSING`);
     if (data.indices?.[key]?.priceMetrics?.dataQuality?.stale === true) issues.push(`${key}_STALE`);
   }
-  if (!positive(data.marketData?.["^VIX"]?.current)) issues.push("VIX_MISSING");
+  // Volatility is supplemental to the core market frame. Its absence is carried in volatilityDataQuality and handled by guardVolatilityContext; it must not reject the whole snapshot.
   // MOVE is supplemental: missing provider data must not invalidate the whole market snapshot.
   if (data.moveIndex !== null && data.moveIndex !== undefined && !positive(data.moveIndex)) issues.push("moveIndex_INVALID");
-  for (const key of ["vixTermRatio", "volOfVolRatio"]) if (!positive(data[key])) issues.push(`${key}_MISSING`);
   if (!finite(data.marketLiquidityScore) || data.marketLiquidityScore < 0 || data.marketLiquidityScore > 100) issues.push("RAW_LIQUIDITY_MISSING");
   if (data.creditDataQuality?.available !== true) issues.push("CREDIT_CONTEXT_INCOMPLETE");
-  if (data.volatilityDataQuality && data.volatilityDataQuality.available !== true) issues.push("VOLATILITY_CONTEXT_UNAVAILABLE");
   return issues;
 }
 
@@ -46,8 +44,9 @@ export function guardOwnPriceEntry(candidate: any, price: any, instrument: "NASD
 export function guardVolatilityContext(engine:any,data:any){
  const quality=data?.volatilityDataQuality;
  if(!quality||engine?.historicalScenario===true)return engine;
- if(quality.entryBlocked!==true)return {...engine,volatilityDataQuality:quality};
- const reason='VOLATILITY_CONTEXT_NOT_CURRENT',message=quality.message??reason;
+ if(quality.available===true&&quality.entryBlocked!==true)return {...engine,volatilityDataQuality:quality};
+ const reason=quality.entryBlocked===true?'VOLATILITY_CONTEXT_NOT_CURRENT':'VOLATILITY_CONTEXT_UNAVAILABLE';
+ const message=quality.message??'Volatilitätsdaten nicht verfügbar; keine neuen Einstiege freigegeben.';
  const blocked=(value:any)=>({...value,eligible:false,active:false,size:0,suggestedSize:0,execution:'NONE',entryBlockedByData:true,
   blockReasons:[...new Set([...(Array.isArray(value?.blockReasons)?value.blockReasons:[]),reason])]});
  const stack=engine.tradeStack??{},sizing=engine.sizing??{};
