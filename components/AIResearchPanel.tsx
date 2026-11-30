@@ -587,20 +587,23 @@ export function ResearchWeightingPanel({synthesis,suspended=false}:{synthesis?:i
 export function ResearchPriceReferenceCard({references}:{references?:NonNullable<ResearchSynthesis['priceReferences']>[number]}){
  if(references?.status!=='AVAILABLE')return <p className="mt-3 text-[11px] text-slate-500">Keine ausreichenden datierten Chartmarken verfügbar.</p>;
  const put=references.instrument==='NASDAQ_PUT',favorable=put?references.downLevels:references.upLevels,opposing=put?references.upLevels:references.downLevels;
+ const isSupplemental=(row:{id:string})=>/^(PNF|CLASSIC)/.test(row.id);
+ const regularFavorable=favorable.filter(row=>!isSupplemental(row)),regularOpposing=opposing.filter(row=>!isSupplemental(row));
+ const supplementalFavorable=favorable.filter(isSupplemental),supplementalOpposing=opposing.filter(isSupplemental);
  const price=(n:number)=>n.toLocaleString('de-DE',{maximumFractionDigits:2});
  const levels=(rows:typeof favorable,direction:string)=>rows.length?rows.map(row=><p key={row.id} className="mt-1"><strong>{direction} {price(row.price)}</strong> · Abstand {row.distancePct>0?'+':''}{row.distancePct.toLocaleString('de-DE',{maximumFractionDigits:2})}%<br/><span className="text-slate-500">{row.label}</span></p>):<p className="mt-1 text-slate-500">Keine passende Marke auf dieser Seite vorhanden.</p>;
  return <div className="mt-3 border-t border-slate-700 pt-3 text-[11px] text-slate-300">
-  <p className="font-semibold">Chartmarken · Stand {references.asOfDate}</p>
+  <p className="font-semibold">Charttechnische Referenzen · Stand {references.asOfDate}</p>
   <p className="mt-1 text-slate-400">Letzter Schlusskurs {price(references.lastClose!)} · eigene Indexpunkte</p>
   <p className="mt-2 font-semibold">Für die {put?'Put':'Call'}-Richtung beobachten</p>
-  {levels(favorable.slice(0,2),put?'Unterschreiten von':'Rückkehr über')}
+  {levels(regularFavorable.slice(0,2),put?'Unterschreiten von':'Rückkehr über')}
   <p className="mt-2 font-semibold">Gegenbewegung beobachten</p>
-  {levels(opposing.slice(0,1),put?'Rückkehr über':'Unterschreiten von')}
-  <details className="mt-2"><summary className="cursor-pointer text-slate-400">Weitere Kursreferenzen</summary>{levels(favorable.slice(2),put?'Unter':'Über')}{levels(opposing.slice(1),put?'Über':'Unter')}</details>
-  <p className="mt-2 text-[10px] text-slate-500">Tagesschlussbasis. Bedingte Hinweise, keine garantierten Widerstände, Kursziele oder Einstiegsfreigaben. Marken stammen aus den Daten, nicht aus frei gewählten KI-Zahlen.</p>
+  {levels(regularOpposing.slice(0,1),put?'Rückkehr über':'Unterschreiten von')}
+  {(regularFavorable.length>2||regularOpposing.length>1)&&<details className="mt-2"><summary className="cursor-pointer text-slate-400">Weitere normale Chartreferenzen</summary>{levels(regularFavorable.slice(2),put?'Unter':'Über')}{levels(regularOpposing.slice(1),put?'Über':'Unter')}</details>}
+  {(supplementalFavorable.length||supplementalOpposing.length)>0&&<details className="mt-2"><summary className="cursor-pointer text-slate-400">P&amp;F und klassische Formationen · ergänzend</summary>{levels(supplementalFavorable,put?'Unterschreiten von':'Rückkehr über')}{levels(supplementalOpposing,put?'Rückkehr über':'Unterschreiten von')}</details>}
+  <p className="mt-2 text-[10px] text-slate-500">Tagesschlussbasis. Bedingte Hinweise, keine garantierten Widerstände, Kursziele oder Einstiegsfreigaben. P&amp;F-/Formationsmarken sind separat ergänzend; normale Kursreferenzen bleiben vorrangig.</p>
  </div>;
 }
-
 export function ResearchNarrativeText({narrative,archived=false}:{narrative:NonNullable<ResearchSynthesis['narrative']>;archived?:boolean}){
  return <section className="border-y border-slate-700/60 p-4 sm:p-5" aria-label={archived?'Archivierte freie KI-Analyse':'Freie unabhängige KI-Analyse'}>
   <h3 className="text-sm font-semibold text-sky-200">{archived?'Früherer KI-Text · ungeprüft':'Ungeprüfte KI-Zusatzinterpretation · Originaltext'}</h3>
