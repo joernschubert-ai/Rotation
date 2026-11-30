@@ -192,7 +192,8 @@ SAVE
 export async function saveMarketSnapshot(
   snapshot: any
 ): Promise<void> {
-  if(snapshot?.volatilityDataQuality?.entryBlocked===true) throw new Error("Context-only volatility frame is not a regular market snapshot");
+  // A guarded volatility context may still be saved as a complete dated snapshot.
+  // Entry permissions remain blocked by the engine guard; persistence must not block the app or research history.
   if (
     process.env.NODE_ENV === "development"
   ) {
