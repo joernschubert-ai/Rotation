@@ -25,7 +25,8 @@ export function selectVolatilityContext(input:Series[],now=Date.now()){
  const vixLast=vixRows.at(-1),vixPrevious=vixRows.at(-2);
  const vixPeak=vixRows.reduce((best,row)=>!best||row.close>best.close?row:best,null as typeof vixRows[number]|null);
  const vixMovement=available&&vixLast?{date:vixLast.day,current:vixLast.close,previous:vixPrevious?.close??null,changePoints:vixPrevious?+(vixLast.close-vixPrevious.close).toFixed(2):null,changePercent:vixPrevious?+((vixLast.close/vixPrevious.close-1)*100).toFixed(2):null,windowSessions:vixRows.length,peak:vixPeak?.close??null,peakDate:vixPeak?.day??null,retreatPoints:vixPeak?+(vixLast.close-vixPeak.close).toFixed(2):null,retreatPercent:vixPeak?+((vixLast.close/vixPeak.close-1)*100).toFixed(2):null,contextOnly:true,directionalSignal:false,thresholdCalibration:'UNVALIDATED'}:null;
- const quality={policy:'DATED_VOLATILITY_FALLBACK_CONTINUES_V2',available,asOfDate:available?selected:null,asOfTimestamp:available?new Date(asOfTime).toISOString():null,vixMovement,
+ const latestObservedVixRow=maps[0].rows.slice().reverse().find(r=>positive(r.close))??null;
+ const quality={policy:'DATED_VOLATILITY_FALLBACK_CONTINUES_V2',available,asOfDate:available?selected:null,asOfTimestamp:available?new Date(asOfTime).toISOString():null,vixMovement,lastObservedVix:latestObservedVixRow?{value:latestObservedVixRow.close,date:latestObservedVixRow.day,timestamp:new Date(latestObservedVixRow.time).toISOString()}:null,
   retrievedAt:new Date(now).toISOString(),fallbackUsed,entryBlocked:!available,calendarAgeLimitDays:5,
   sourceEndpoints:maps.map(m=>({symbol:m.symbol,date:m.endpoint?.day??null,available:m.endpoint?.available??false})),
   windowDates:available?windows[0].rows.map(r=>r.day):[],datedFallback:fallbackUsed,syntheticBarsInserted:0,
