@@ -3,10 +3,10 @@ import {instrumentDashboard} from './aiResearchInstrumentDashboard';
 import type {AIResearchReport} from './aiResearchTypes';
 import {SYNTHESIS_CONTRACT} from './aiResearchSynthesisTypes';
 /** Presentation only. Never infers forecasts, ranks evidence strength or mutates source data. */
-export function researchQuickView(report:AIResearchReport,snapshot?:string,suspended=false,now=Date.now()){
+export function researchQuickView(report:AIResearchReport,snapshot?:string,suspended=false,now=Date.now(),allowStoredSnapshot=false){
  const age=snapshot?now-Date.parse(snapshot):NaN,s=report.aiSynthesis,r=s?.sourceReview;
  const matched=!!snapshot&&report.appFacts?.snapshotTimestamp===snapshot&&report.decisionSupport?.snapshotTimestamp===snapshot&&s?.snapshotTimestamp===snapshot&&r?.snapshotTimestamp===snapshot&&s?.quality?.contractVersion===SYNTHESIS_CONTRACT;
- const current=!suspended&&Number.isFinite(age)&&age>=0&&age<=86400000;
+ const current=!suspended&&Number.isFinite(age)&&age>=0&&(age<=86400000||allowStoredSnapshot);
  const appFrameCurrent=current&&report.appFacts?.snapshotTimestamp===snapshot&&report.decisionSupport?.snapshotTimestamp===snapshot;
  const available=current&&matched&&s?.status==='SUCCESS'&&r&&['VALID_SELECTION','PARTIAL_SELECTION'].includes(r.status);
  // Recompute only the read-only diagnostic: old stored audit metadata must not hide newly covered contradictions.
