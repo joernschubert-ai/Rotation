@@ -67,7 +67,7 @@ function compactOversizeAppRows(text:string,facts:AppFacts){
   if(/^[NR]-F-ENTRY-TIMING$/.test(id)){
    let value:Record<string,any>;try{value=object(JSON.parse(body));}catch{return line;}
    const pairs=Array.isArray(value.pairs)?value.pairs.map((pair:unknown)=>{const p=object(pair);return [p.id??null,p.refs??[]];}):[];
-   const summary={indexDate:value.indexDate??null,lastSessionPct:value.lastSessionPct??null,futures:value.futures??null,
+   const summary={indexDate:value.indexDate??null,lastSessionPct:value.lastSessionPct??null,futures:value.futures??null,futures5m:value.futures5m??null,
     pairIds:pairs,openId:value.openId??null,...(value.anti?{anti:value.anti}:{})};
    compacted.push(id);return `[${id}] ${JSON.stringify(summary)}`;
   }
