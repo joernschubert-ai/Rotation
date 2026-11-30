@@ -48,6 +48,7 @@ export function AIResearchAnticyclicalSummary({fact,instrument}:{fact:any;instru
   <p className="mt-1 text-[10px] text-slate-400">Indexschluss {anti.asOf} · keine Bodenbestätigung</p>
  </div>;
 }
+const date=(s?:string|null)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString('de-DE',{timeZone:'Europe/Berlin',dateStyle:'short',timeStyle:'short'}):'unbekannt';
 const pct=(v:any)=>typeof v==='number'&&Number.isFinite(v)?`${v>0?'+':''}${v.toLocaleString('de-DE',{maximumFractionDigits:2})} %`:'unbekannt';
 export function AIResearchEntryContext({fact,instrument}:{fact:any;instrument:string}){
  const c=fact?.values?.context;if(!c)return null;
@@ -55,7 +56,7 @@ export function AIResearchEntryContext({fact,instrument}:{fact:any;instrument:st
  const anti=fact?.values?.anticyclical,available=anti?.version==='ANTICYCLICAL_ENTRY_CONTEXT_V1'&&anti.status==='AVAILABLE'&&anti.asOf===fact.asOf;
  return <section className="mt-3 rounded border border-sky-900 bg-sky-950/20 p-3 text-[11px]">
   <h5 className="font-semibold text-sky-200">Aktuelle Bewegung und neuer Einstieg · App-Fakten</h5>
-  <p className="mt-1">Index {fact.asOf??'unbekannt'}: {pct(c.return1D)} · Futures seit 16-Uhr-NY-Referenz: <strong>{pct(c.futuresReferenceMovePct)}</strong></p>
+  <p className="mt-1">Index {fact.asOf??'unbekannt'}: {pct(c.return1D)} · Futures seit 16-Uhr-NY-Referenz: <strong>{pct(c.futuresReferenceMovePct)}</strong></p>{typeof c.futures5mMovePct==='number'&&Number.isFinite(c.futures5mMovePct)&&<p className="mt-1 text-slate-300">Letzte beobachtete 5-Minuten-Bewegung ({date(c.futures5mAsOf)}): <strong>{pct(c.futures5mMovePct)}</strong> · nur kurzfristiger Kontext, kein Tages-/Sessionvergleich.</p>}
   {c.recentDecline&&<p className="mt-1 text-slate-300">Größter Rückgang der letzten 10 Intervalle: {c.recentDecline.date} · {pct(c.recentDecline.returnPct)}. Seither {pct(c.recentDecline.recoverySinceDeclineClosePct)} relativ zu dessen Schluss; {c.recentDecline.observedIntervalsSince} beobachtete Intervalle.</p>}
   {c.futuresAvailabilityReason==='SCHEDULED_PAUSE'&&<p className="mt-1 text-slate-400">Futures-Handelspause: keine laufende Gegenbewegung bewertet.</p>}
   <p className="mt-1 text-amber-200">{put?((c.exceptionalDecline||c.recentExceptionalDecline)?'Nach außergewöhnlichem Abverkauf: neuen Puts nicht allein wegen roter Struktur nachlaufen. Einstieg separat prüfen.':'Bearische Struktur und Attraktivität neuer Puts getrennt prüfen.'):(c.futuresContext==='COUNTERMOVE_UP'?'Gegenbewegung nach oben: frühe antizyklische Call-Idee prüfen. Boden unbestätigt.':'Frühe Call-Idee separat bewerten; keine Erholung aus dem Abverkauf allein ableiten.')}</p>
