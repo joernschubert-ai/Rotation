@@ -24,8 +24,8 @@ function pnfDirectionalProjections(chart:any,expectedDate:string|null){
  });
  return {asOfDate:chart.asOfDate,lastClose:chart.lastClose,scales};
 }
-export function AIResearchQuickPanel({report,snapshotTimestamp,suspended=false,permissionSummary}:{report:AIResearchReport;snapshotTimestamp?:string;suspended?:boolean;permissionSummary:string}){
- const v=researchQuickView(report,snapshotTimestamp,suspended);
+export function AIResearchQuickPanel({report,snapshotTimestamp,suspended=false,permissionSummary,allowStoredSnapshot=false}:{report:AIResearchReport;snapshotTimestamp?:string;suspended?:boolean;permissionSummary:string;allowStoredSnapshot?:boolean}){
+ const v=researchQuickView(report,snapshotTimestamp,suspended,Date.now(),allowStoredSnapshot);
  return <section aria-label="KI Research Faktenüberblick" className="rounded-xl border border-slate-700 bg-[#0e1722] p-4 text-xs text-slate-300 sm:p-5">
   <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold text-slate-100">Research · Entscheidung und Fakten</h3><p className="mt-1 text-slate-400">Bericht {date(v.snapshot)} · KI {date(v.modelGeneratedAt)}</p></div><a href={'/api/ai-research/workbench'+(snapshotTimestamp?'?snapshotTimestamp='+encodeURIComponent(snapshotTimestamp):'')} target="_blank" rel="noopener noreferrer" className="rounded border border-slate-500 px-3 py-2 text-slate-100">Research-Ablauf öffnen</a></div>
   <p className="mt-3 text-slate-400">App: {v.appFrameCurrent?permissionSummary:'Datenstand abgleichen – Einstiegsaussagen ausgesetzt'}</p>
