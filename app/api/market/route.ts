@@ -295,7 +295,7 @@ let previousCrashProbability = 0;
 
 
 // const CACHE_DURATION = 10 * 1000; // 10 Sekunden
-const CACHE_DURATION = 0; // 🔥 deaktiviert Cache komplett (Debug-Modus)
+const CACHE_DURATION = 10 * 1000; // Short resilience cache; optional futures do not gate it.
 
 
 let redis: RedisType | undefined;
@@ -2151,7 +2151,7 @@ return typeof item === "string"
 ? JSON.parse(item)
 : item; // falls schon Objekt
 } catch (e) {
-console.log("BAD REDIS ENTRY:", item);
+console.warn("Malformed Redis history row ignored");
 return null;
 }
 }).filter(Boolean);
@@ -2222,7 +2222,7 @@ async function fetchNewsSentiment() {
 try {
 
 const res = await fetch(
-`https://finnhub.io/api/v1/news?category=general&token=${process.env.FINNHUB_API_KEY}`, {cache: "no-store"}
+`https://finnhub.io/api/v1/news?category=general&token=${process.env.FINNHUB_API_KEY}`, {cache: "no-store", signal: AbortSignal.timeout(5000)}
 
 );
 
@@ -2296,27 +2296,14 @@ topHeadlines: []
 
 /* ================= MAIN ================= */
 
-export async function GET(req: Request) {
+export async function GET(_req: Request) {
 
-console.log("AUTH HEADER RAW:", req.headers.get("authorization"));
+// Authorization header values must never be written to logs.
 
-// const token = req.headers.get("authorization");
-
-// console.log("TOKEN AFTER GET:", token);
-
-// if (!token || !token.includes("x9KfP2LmQa83zZ_2519.BJ")) {
-// return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-// }
+// Optional route auth is handled at the application boundary; never log auth material.
 const now = Date.now();
 
-if (
-cachedResponse &&
-(now - lastFetchTime) < CACHE_DURATION &&
-cachedResponse?.dataQuality?.futuresAvailable
-) {
-console.log("USING CACHE (VALID FUTURES)");
-return NextResponse.json(cachedResponse);
-}
+if (cachedResponse && (now - lastFetchTime) < CACHE_DURATION) { return NextResponse.json(cachedResponse); }
 
 const state = await loadMarketState();
 
@@ -2334,16 +2321,14 @@ previousCrashProbability = state.previousCrashProbability ?? 0;
 // HISTORY LADEN
 // ==========================
 
-const marketHistory =
-await loadMarketHistory();
-
-const historyMetrics =
-historyEngine(marketHistory);
-
-console.log(
-"HISTORY METRICS:",
-historyMetrics
-);
+let marketHistory: any[] = [];
+let historyMetrics: any = historyEngine([]);
+try {
+  marketHistory = await loadMarketHistory();
+  historyMetrics = historyEngine(marketHistory);
+} catch (historyError) {
+  console.warn("Market history unavailable; using neutral history metrics", historyError instanceof Error ? historyError.message.slice(0, 180) : "HISTORY_READ_FAILED");
+}
 
 
 /* CACHE CHECK */
@@ -2428,7 +2413,7 @@ change: percentChange(current, previous),
 
 });
 
-const breadthUniverse = await loadBreadthUniverse();
+const breadthUniverse = await loadBreadthUniverse().catch((error) => { console.warn("Breadth roster unavailable; continuing without constituent breadth", error instanceof Error ? error.message.slice(0, 160) : "BREADTH_ROSTER_FAILED"); return []; });
 
 async function fetchETF(symbol: string) {
 
@@ -2456,7 +2441,8 @@ headers:{
 "User-Agent":"Mozilla/5.0",
 "Accept":"application/json"
 },
-cache:"no-store"
+cache:"no-store",
+signal: AbortSignal.timeout(6000)
 }
 )
 
@@ -2491,7 +2477,7 @@ console.log("Yahoo failed -> using STOOQ:",symbol)
 const stooqSymbol = symbol.toLowerCase() + ".us"
 
 const res2 =
-await fetch(`https://stooq.com/q/d/l/?s=${stooqSymbol}&i=d`, {cache: "no-store"})
+await fetch(`https://stooq.com/q/d/l/?s=${stooqSymbol}&i=d`, {cache: "no-store", signal: AbortSignal.timeout(6000)})
 
 const text = await res2.text()
 
@@ -2528,7 +2514,8 @@ headers: {
 "User-Agent": "Mozilla/5.0",
 "Accept": "application/json"
 },
-cache: "no-store"
+cache: "no-store",
+signal: AbortSignal.timeout(5000)
 }
 );
 
@@ -2846,7 +2833,8 @@ headers: {
 "User-Agent": "Mozilla/5.0",
 "Accept": "application/json"
 },
-cache: "no-store"
+cache: "no-store",
+signal: AbortSignal.timeout(5000)
 }
 );
 
@@ -4023,13 +4011,8 @@ finalPhase
 
 
 
-// Cache nur wenn Futures valide
-if (
-responseData.futures?.["ES=F"]?.price !== null &&
-responseData.futures?.["NQ=F"]?.price !== null
-) {
+// Cache the complete core frame briefly; missing futures are optional and have their own quality flags.
 if (!volatilityContext.quality.entryBlocked) cachedResponse = responseData;
-}
 // previousCrashProbability = responseData.crashProbability;
 
 if (volatilityContext.quality.entryBlocked) { cachedResponse = null; previousCrashProbability = previousCrashBeforeVolatilityContext; lastFetchTime = 0; }
@@ -4038,11 +4021,9 @@ else lastFetchTime = Date.now();
 return NextResponse.json(responseData);
 
 } catch (err) {
-console.error("API CRASH:", err);
-return NextResponse.json({
-error: "API Fehler",
-details: String(err)
-});
+const message = err instanceof Error ? err.message.slice(0, 240) : "MARKET_REFRESH_FAILED";
+console.error("API CRASH:", message);
+return NextResponse.json({ error: "Market refresh unavailable", details: message }, { status: 503 });
 }
 }
 

@@ -109,25 +109,22 @@ export default function Home() {
         throw new Error("Engine input validation failed");
       }
 
-      const historyRes = await fetch("/api/history", {
-        cache: "no-store",
-      });
-
-      if (!historyRes.ok) {
-        throw new Error(`HISTORY REQUEST FAILED: ${historyRes.status}`);
+      // History enriches the current frame but is not required to display it.
+      // The market endpoint already includes its best available history metrics.
+      let historyMetrics = mapped.historyMetrics ?? {};
+      try {
+        const historyRes = await fetch("/api/history", { cache: "no-store" });
+        if (historyRes.ok) {
+          const history = await historyRes.json();
+          if (Array.isArray(history)) {
+            historyMetrics = historyEngine(history, {
+              universeVersion: mapped.breadthDataQuality?.universeVersion ?? null,
+            });
+          }
+        }
+      } catch (historyError) {
+        console.warn("Optional history read unavailable; rendering market frame with embedded metrics", historyError);
       }
-
-      const history = await historyRes.json();
-
-      if (!Array.isArray(history)) {
-        throw new Error("History response is not an array");
-      }
-
-      // Use the universe of the currently loaded market data, including on
-      // the first refresh before any snapshot of that universe has been saved.
-      const historyMetrics = historyEngine(history, {
-        universeVersion: mapped.breadthDataQuality?.universeVersion ?? null,
-      });
       const mappedWithHistory = {
         ...mapped,
         historyMetrics,
