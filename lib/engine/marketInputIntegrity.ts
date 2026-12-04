@@ -10,7 +10,7 @@ export function engineDataIssues(data: any): string[] {
   // Concentration is supplemental and must not prevent the core dashboard from rendering.
   for (const key of ["ndx", "spx"]) {
     if (!positive(data.indices?.[key]?.value)) issues.push(`${key}_CURRENT_MISSING`);
-    if (data.indices?.[key]?.priceMetrics?.dataQuality?.stale === true) issues.push(`${key}_STALE`);
+    if (data.indices?.[key]?.priceMetrics?.dataQuality?.stale === true && data.indices?.[key]?.priceMetrics?.dataQuality?.lastKnownFallback !== true) issues.push(`${key}_STALE`);
   }
   // Volatility is supplemental to the core market frame. Its absence is carried in volatilityDataQuality and handled by guardVolatilityContext; it must not reject the whole snapshot.
   // MOVE is supplemental: missing provider data must not invalidate the whole market snapshot.
@@ -40,18 +40,19 @@ export function guardOwnPriceEntry(candidate: any, price: any, instrument: "NASD
 }
 
 
-/** Preserve descriptive calculations, but never authorize new entries from fallback volatility. */
+/** Preserve descriptive calculations, but never authorize entries from stale core prices or unavailable volatility. */
 export function guardVolatilityContext(engine:any,data:any){
  const quality=data?.volatilityDataQuality;
- if(!quality||engine?.historicalScenario===true)return engine;
- if(quality.available===true&&quality.entryBlocked!==true)return {...engine,volatilityDataQuality:quality};
- const reason=quality.entryBlocked===true?'VOLATILITY_CONTEXT_NOT_CURRENT':'VOLATILITY_CONTEXT_UNAVAILABLE';
- const message=quality.message??'Volatilitätsdaten nicht verfügbar; keine neuen Einstiege freigegeben.';
+ const coreFallback=data?.coreIndexFallbackUsed===true;
+ if((!quality&&!coreFallback)||engine?.historicalScenario===true)return engine;
+ if(!coreFallback&&quality?.available===true&&quality?.entryBlocked!==true)return {...engine,volatilityDataQuality:quality};
+ const reason=coreFallback?'CORE_INDEX_LAST_SAVED_FALLBACK':quality?.entryBlocked===true?'VOLATILITY_CONTEXT_NOT_CURRENT':'VOLATILITY_CONTEXT_UNAVAILABLE';
+ const message=coreFallback?'Nasdaq-/S&P-Kurse stammen aus dem letzten gespeicherten Stand; neue Einstiege sind blockiert.':quality?.message??'Volatilitätsdaten nicht verfügbar; keine neuen Einstiege freigegeben.';
  const blocked=(value:any)=>({...value,eligible:false,active:false,size:0,suggestedSize:0,execution:'NONE',entryBlockedByData:true,
   blockReasons:[...new Set([...(Array.isArray(value?.blockReasons)?value.blockReasons:[]),reason])]});
  const stack=engine.tradeStack??{},sizing=engine.sizing??{};
  const flows=Array.isArray(sizing.flows)?sizing.flows.map(blocked):[];
- return {...engine,volatilityDataQuality:quality,newEntriesBlocked:true,
+ return {...engine,volatilityDataQuality:quality,coreIndexFallbackUsed:coreFallback||undefined,newEntriesBlocked:true,
   signal:{...engine.signal,active:false,blockReason:reason},superSignal:{...engine.superSignal,active:false,signal:'NONE',blockReason:reason},
   putTiming:{...blocked(engine.putTiming),decision:'WAIT',timing:'WAIT',entryWindow:'CLOSED',summary:message},
   nasdaqCall:{...blocked(engine.nasdaqCall),decision:'NONE',signal:'NONE',mode:'OFF',summary:message},

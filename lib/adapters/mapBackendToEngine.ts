@@ -302,6 +302,8 @@ export function mapBackendToEngine(data: any) {
     marketData,
     indices,
     futures,
+    coreIndexFallbackUsed: data.coreIndexFallbackUsed === true,
+    coreIndexFallbackAsOf: data.coreIndexFallbackAsOf ?? null,
 
     historyMetrics: data.historyMetrics ?? {},
   };
