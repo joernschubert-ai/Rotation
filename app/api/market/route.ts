@@ -2331,6 +2331,35 @@ try {
 }
 
 
+const latestSavedMarketSnapshot = [...marketHistory]
+  .filter((row: any) => row && typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp)) && Date.parse(row.timestamp) <= Date.now())
+  .sort((a: any, b: any) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+  .find((row: any) => (row.indices?.nasdaq?.value ?? row.indices?.nasdaq?.priceMetrics?.current) > 0 && (row.indices?.sp500?.value ?? row.indices?.sp500?.priceMetrics?.current) > 0) ?? null;
+
+function lastSavedIndexFallback(symbol: string) {
+  const field = symbol === "^NDX" ? "nasdaq" : symbol === "^GSPC" ? "sp500" : null;
+  if (!field || !latestSavedMarketSnapshot) return null;
+  const saved = latestSavedMarketSnapshot.indices?.[field];
+  const metrics = saved?.priceMetrics && typeof saved.priceMetrics === "object" ? saved.priceMetrics : {};
+  const current = typeof saved?.value === "number" && Number.isFinite(saved.value) && saved.value > 0 ? saved.value : metrics.current;
+  const previous = typeof metrics.previous === "number" && Number.isFinite(metrics.previous) && metrics.previous > 0 ? metrics.previous : null;
+  if (typeof current !== "number" || !Number.isFinite(current) || current <= 0) return null;
+  const quality = metrics.dataQuality && typeof metrics.dataQuality === "object" ? metrics.dataQuality : {};
+  const date = String(quality.lastValidBarTimestamp ?? quality.currentObservationTimestamp ?? latestSavedMarketSnapshot.timestamp).slice(0, 10);
+  return {
+    ...metrics,
+    current,
+    previous,
+    return1D: typeof metrics.return1D === "number" && Number.isFinite(metrics.return1D) ? metrics.return1D : saved?.change ?? null,
+    lastKnownAsOf: date,
+    dataQuality: {
+      ...quality, source: "INDEX_DAILY_CLOSE_BARS", providerSource: "LAST_SAVED_MARKET_SNAPSHOT", stale: true,
+      latestEndpointAvailable: false, lastKnownFallback: true, fallbackAsOf: date,
+      momentum5DAvailable: false, momentum20DAvailable: false, accelerationAvailable: false,
+      latestBarFinality: "UNVERIFIED",
+    },
+  };
+}
 /* CACHE CHECK */
 
 try {
@@ -2346,33 +2375,25 @@ const indexResults = await Promise.all(
 indices.map(i => fetchIndex(i.key,"2y"))
 );
 
+let coreIndexFallbackUsed = false;
+const coreIndexFallbackDates: Record<string, string> = {};
 indices.forEach((idx, i) => {
-
-const closes =
-indexResults[i];
-
-if (closes.length < 2) return;
-
-const metrics =
-buildPriceMetrics(closes);
-
-marketData[idx.key] = {
-
-...metrics,
-
-current:
-metrics.current,
-
-previous:
-metrics.previous,
-
-change:
-metrics.return1D
-
-};
-
+  const closes = indexResults[i];
+  const isCoreIndex = idx.key === "^NDX" || idx.key === "^GSPC";
+  const metrics = closes.length >= 2 ? buildPriceMetrics(closes) : null;
+  const unusableCoreSeries = isCoreIndex && (!metrics || !(typeof metrics.current === "number" && Number.isFinite(metrics.current) && metrics.current > 0) || metrics?.dataQuality?.stale === true);
+  if (unusableCoreSeries) {
+    const saved = lastSavedIndexFallback(idx.key);
+    if (saved) {
+      marketData[idx.key] = { ...saved, current: saved.current, previous: saved.previous, change: saved.return1D, dataQuality: saved.dataQuality };
+      coreIndexFallbackUsed = true;
+      coreIndexFallbackDates[idx.key] = saved.lastKnownAsOf;
+    }
+    return;
+  }
+  if (!metrics || closes.length < 2) return;
+  marketData[idx.key] = { ...metrics, current: metrics.current, previous: metrics.previous, change: metrics.return1D };
 });
-
 const etfs = [
 "qqq.us","iwm.us","spy.us","dia.us","ivw.us","ive.us","rsp.us",
 ];
@@ -2503,45 +2524,77 @@ return []
 }
 
 }
+async function fetchStooqIndex(symbol: string, range: string): Promise<number[]> {
+  const stooqSymbol = symbol === "^NDX" ? "^ndx" : symbol === "^GSPC" ? "^spx" : null;
+  const apiKey = process.env.STOOQ_API_KEY;
+  if (!stooqSymbol || !apiKey) return [];
+  try {
+    const years = range === "5y" ? 5 : 2;
+    const endDate = completedDailyCutoff(new Date());
+    const startDate = new Date(Date.UTC(Number(endDate.slice(0, 4)) - years, Number(endDate.slice(5, 7)) - 1, Number(endDate.slice(8, 10))));
+    const params = new URLSearchParams({ s: stooqSymbol, i: "d", d1: startDate.toISOString().slice(0, 10).replace(/-/g, ""), d2: endDate.replace(/-/g, ""), apikey: apiKey });
+    const response = await fetch(`https://stooq.com/q/d/l/?${params.toString()}`, { cache: "no-store", signal: AbortSignal.timeout(6000), headers: { "User-Agent": "RotationResearch/1.0" } });
+    if (!response.ok) return [];
+    const body = await response.text();
+    const lines = body.trim().split(/\r?\n/);
+    if (!/^Date,Open,High,Low,Close(?:,Volume)?$/i.test(lines[0] ?? "")) return [];
+    const rows = lines.slice(1).map(line => {
+      const cells = line.split(",");
+      const close = Number(cells[4]);
+      return { date: cells[0]?.trim(), close };
+    }).filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row.date ?? "") && row.date <= endDate && Number.isFinite(row.close) && row.close > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const deduplicated = rows.filter((row, i) => i === 0 || row.date !== rows[i - 1].date);
+    if (deduplicated.length < 201) return [];
+    const latest = deduplicated[deduplicated.length - 1];
+    const latestTime = Date.parse(`${latest.date}T12:00:00Z`);
+    if (!Number.isFinite(latestTime) || Date.now() - latestTime > 5 * 86400000) return [];
+    const closes = deduplicated.map(row => row.close);
+    indexObservationQuality.set(closes, {
+      symbol, retrievedAt: new Date().toISOString(), latestBarTimestamp: `${latest.date}T12:00:00.000Z`,
+      currentObservationTimestamp: `${latest.date}T12:00:00.000Z`, latestEndpointAvailable: true, currentFromQuote: false,
+      lastValidClose: latest.close, lastValidBarTimestamp: `${latest.date}T12:00:00.000Z`, lastValidIsCurrentEndpoint: true,
+      observedSessions: deduplicated.slice(-61).map(row => ({ date: row.date, close: row.close })),
+      sessionCalendarBasis: "STOOQ_DAILY_BAR_DATE_ONLY_NO_PUBLISH_TIME", missingBars: 0, gapsPreserved: true,
+      providerSource: "STOOQ_DAILY_CLOSE_FALLBACK", latestBarFinality: "UNVERIFIED",
+    });
+    return closes;
+  } catch (error) {
+    console.warn("Stooq core-index fallback unavailable", error instanceof Error ? error.message.slice(0, 140) : "STOOQ_FETCH_FAILED");
+    return [];
+  }
+}
+
 async function fetchIndex(symbol: string, range = "2y") {
-
-try {
-
-const res = await fetch(
-`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d&range=${range}`,
-{
-headers: {
-"User-Agent": "Mozilla/5.0",
-"Accept": "application/json"
-},
-cache: "no-store",
-signal: AbortSignal.timeout(5000)
+  let yahooCloses: number[] = [];
+  try {
+    const res = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d&range=${range}`,
+      { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json" }, cache: "no-store", signal: AbortSignal.timeout(5000) }
+    );
+    if (!res.ok) throw new Error(`YAHOO_HTTP_${res.status}`);
+    const data = await res.json();
+    const result = data?.chart?.result?.[0];
+    if (result) {
+      const prepared = prepareObservedIndexSeries(result, symbol);
+      yahooCloses = prepared.closes;
+      indexObservationQuality.set(prepared.closes, prepared.quality);
+      if (["^VIX", "^VIX3M", "^VIX9D"].includes(symbol)) volatilityDailyObservations.set(prepared.closes, { symbol, timestamps: result.timestamp ?? [], closes: prepared.closes });
+      const currentTime = Date.parse(prepared.quality.currentObservationTimestamp ?? "");
+      const fresh = Number.isFinite(currentTime) && Date.now() - currentTime <= 5 * 86400000 && currentTime <= Date.now() + 60000;
+      const coreUsable = symbol !== "^NDX" && symbol !== "^GSPC" || prepared.quality.latestEndpointAvailable === true && fresh && prepared.closes.length >= 201;
+      if (coreUsable) return prepared.closes;
+    }
+  } catch (error) {
+    console.warn("Yahoo index fetch unavailable", symbol, error instanceof Error ? error.message.slice(0, 120) : "YAHOO_FETCH_FAILED");
+  }
+  if (symbol === "^NDX" || symbol === "^GSPC") {
+    const stooq = await fetchStooqIndex(symbol, range);
+    if (stooq.length >= 201) return stooq;
+    return [];
+  }
+  return yahooCloses;
 }
-);
-
-const data = await res.json();
-
-if (!data?.chart?.result) {
-console.log("Index API error:", symbol);
-return [];
-}
-
-const closes =
-data.chart.result[0].indicators.quote[0].close ?? [];
-
-const prepared = prepareObservedIndexSeries(data.chart.result[0], symbol);
-indexObservationQuality.set(prepared.closes, prepared.quality);
-if (["^VIX","^VIX3M","^VIX9D"].includes(symbol)) volatilityDailyObservations.set(prepared.closes,{symbol,timestamps:data.chart.result[0].timestamp??[],closes:prepared.closes});
-return prepared.closes;
-
-} catch (e) {
-
-console.log("Index fetch error:", symbol);
-return [];
-
-}
-}
-
 function buildPriceMetrics(closes: number[]): Record<string, any> {
 const legacy = buildLegacyPriceMetrics(closes);
 const observation = indexObservationQuality.get(closes) ?? {};
@@ -2881,10 +2934,10 @@ fetchFutures("RTY=F"),
 fetchFutures("YM=F")
 ]);
 
-const spCurrent = spClosesFull.length ? spClosesFull[spClosesFull.length - 1] : 0;
+const spCurrent = spClosesFull.length ? spClosesFull[spClosesFull.length - 1] : marketData["^GSPC"]?.current ?? 0;
 
-const spMA200 = movingAverage(spClosesFull,200) ?? 0;
-const spMA50 = movingAverage(spClosesFull,50) ?? 0;
+const spMA200 = movingAverage(spClosesFull,200) ?? marketData["^GSPC"]?.ma200 ?? 0;
+const spMA50 = movingAverage(spClosesFull,50) ?? marketData["^GSPC"]?.ma50 ?? 0;
 
 if ([es, nq, rty].some(closes => closes.length < 2)) {
 console.warn("Optional futures context incomplete; market calculation continues with neutral futures signal", {
@@ -2921,7 +2974,7 @@ const spAbove50 = spMA50 ? spCurrent > spMA50 : false;
 const spLowerHigh = detectLowerHigh(spClosesFull);
 
 const spObservation = indexObservationQuality.get(spClosesFull);
-const spObservedDay = spObservation?.latestEndpointAvailable === true && typeof spObservation.currentObservationTimestamp === "string" ? spObservation.currentObservationTimestamp.slice(0,10) : null;
+const spObservedDay = spObservation?.latestEndpointAvailable === true && typeof spObservation.currentObservationTimestamp === "string" ? spObservation.currentObservationTimestamp.slice(0,10) : coreIndexFallbackDates["^GSPC"] ?? null;
 const broadBreadth = await loadBroadBreadth(breadthUniverse, spObservedDay);
 const freshBreadthCoverage = broadBreadth.dataQuality.coverage;
 const breadthSignalEligible = Number.isFinite(freshBreadthCoverage) && freshBreadthCoverage >= 0.75 &&
@@ -3783,6 +3836,8 @@ history.length > 5
 
 const responseData = {
 marketData,
+coreIndexFallbackUsed,
+coreIndexFallbackAsOf: Object.keys(coreIndexFallbackDates).length ? coreIndexFallbackDates : null,
 spMA50,
 spMA200,
 spAbove50,

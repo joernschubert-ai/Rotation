@@ -48,6 +48,31 @@ type LoadedMarket = {
   rotationDetails?: any;
 };
 
+const LAST_GOOD_MARKET_FRAME_KEY = "rotation_last_good_market_frame_v1";
+const LAST_GOOD_MARKET_FRAME_MAX_CHARS = 2_500_000;
+
+function readLastGoodMarketFrame(): LoadedMarket | null {
+  try {
+    const raw = localStorage.getItem(LAST_GOOD_MARKET_FRAME_KEY);
+    if (!raw || raw.length > LAST_GOOD_MARKET_FRAME_MAX_CHARS) return null;
+    const value = JSON.parse(raw);
+    if (!value?.engine || !value?.map || !value?.snapshot || typeof value.snapshot.timestamp !== "string") return null;
+    if (!Number.isFinite(Date.parse(value.snapshot.timestamp))) return null;
+    return value as LoadedMarket;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastGoodMarketFrame(value: LoadedMarket) {
+  try {
+    const raw = JSON.stringify(value);
+    if (raw.length <= LAST_GOOD_MARKET_FRAME_MAX_CHARS) localStorage.setItem(LAST_GOOD_MARKET_FRAME_KEY, raw);
+  } catch {
+    // Browser storage is only a convenience fallback; it must never block the dashboard.
+  }
+}
+
 function SectionHeader({
   title,
   subtitle,
@@ -77,6 +102,7 @@ export default function Home() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [researchSnapshotTimestamp, setResearchSnapshotTimestamp] = useState<string | null>(null);
+  const [usingSavedMarketFallback, setUsingSavedMarketFallback] = useState(false);
 
   // Unlike state, this lock changes immediately.
   const loadingRef = useRef(false);
@@ -99,6 +125,13 @@ export default function Home() {
       }
 
       const marketJson = await marketRes.json();
+      const lastGoodFrame = readLastGoodMarketFrame();
+      if (marketJson?.coreIndexFallbackUsed === true && lastGoodFrame) {
+        setLoadedMarket(lastGoodFrame);
+        setResearchSnapshotTimestamp(lastGoodFrame.snapshot.timestamp);
+        setUsingSavedMarketFallback(true);
+        return;
+      }
       const mapped = mapBackendToEngine(marketJson);
 
       if (!mapped) {
@@ -140,14 +173,22 @@ export default function Home() {
        * Publish the map, engine and exact snapshot together.
        * A failed refresh leaves the previous complete frame intact.
        */
-      setLoadedMarket({
+      const loadedFrame: LoadedMarket = {
         engine: result,
         map: mappedWithHistory,
         snapshot,
         rotationDetails: marketJson.rotationDetails ?? null,
-      });
+      };
+      setLoadedMarket(loadedFrame);
+      if (marketJson?.coreIndexFallbackUsed !== true) {
+        saveLastGoodMarketFrame(loadedFrame);
+        setUsingSavedMarketFallback(false);
+      } else setUsingSavedMarketFallback(true);
 
-      try {
+      if (marketJson?.coreIndexFallbackUsed === true) {
+        setResearchSnapshotTimestamp(null);
+        setSaveError("Es werden die letzten verfügbaren Indexkurse angezeigt; neue Einstiege und ein neuer Research-Bericht bleiben gesperrt.");
+      } else try {
         const saveRes = await fetch("/api/history", {
           method: "POST",
           headers: {
@@ -173,7 +214,7 @@ export default function Home() {
         );
       }
 
-      if (result?.signal?.active) {
+      if (marketJson?.coreIndexFallbackUsed !== true && result?.signal?.active) {
         void fetch("/api/signal", {
           method: "POST",
           headers: {
@@ -217,6 +258,11 @@ export default function Home() {
     }
 
     setCheckedAuth(true);
+    const cachedFrame = readLastGoodMarketFrame();
+    if (cachedFrame) {
+      setLoadedMarket(cachedFrame);
+      setResearchSnapshotTimestamp(cachedFrame.snapshot.timestamp);
+    }
     void load();
   }, [router, load]);
 
@@ -340,7 +386,7 @@ export default function Home() {
         />
         <AIResearchPanel
           expectedSnapshotTimestamp={loadedMarket.snapshot.timestamp}
-          marketReady={!isReloading && !loadError && researchSnapshotTimestamp === loadedMarket.snapshot.timestamp}
+          marketReady={!isReloading && !loadError && !usingSavedMarketFallback && researchSnapshotTimestamp === loadedMarket.snapshot.timestamp}
         />
       </section>
 
