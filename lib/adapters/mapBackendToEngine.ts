@@ -269,9 +269,9 @@ export function mapBackendToEngine(data: any) {
       momentum: numberOr(data.crashMomentum, 0),
     },
 
-    breadth20: finiteNumber(data.breadth20),
-    breadth50: finiteNumber(data.breadth50),
-    breadth200: finiteNumber(data.breadth200),
+    breadth20: finiteNumber(data.breadth20) ?? 0.5,
+    breadth50: finiteNumber(data.breadth50) ?? 0.5,
+    breadth200: finiteNumber(data.breadth200) ?? 0.5,
 
     advanceDecline: numberOr(data.advanceDecline, 0),
     advances: numberOr(data.advances, 0),

@@ -872,6 +872,7 @@ Accept:
 "User-Agent":
 "Rotation-App-AI-Research-Agent/1.0",
 },
+signal: AbortSignal.timeout(7000),
 }
 );
 
