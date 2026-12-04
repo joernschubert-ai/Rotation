@@ -63,10 +63,9 @@ export async function POST(req: Request) {
       ok: true
     });
   } catch (error) {
-    console.error(
-      "History POST error:",
-      error
-    );
+    const name = error instanceof Error ? error.name : "UnknownError";
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("History POST error:", { name, message: message.slice(0, 240) });
 
     return NextResponse.json(
       {
