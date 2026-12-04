@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { Redis } from "@upstash/redis";
 import type { Redis as RedisType } from "@upstash/redis";
 
@@ -10,6 +12,7 @@ try {
 }
 
 const KEY = "marketHistory";
+const HISTORY_GZIP_PREFIX = "MHGZ1:";
 const MAX_RETRIES = 5;
 
 /* =====================================================
@@ -33,26 +36,32 @@ LEGACY FORMAT SUPPORT
 function decodeHistory(value: unknown): any[] {
   let decoded = value;
 
-  for (
-    let i = 0;
-    i < 2 && typeof decoded === "string";
-    i++
-  ) {
+  if (typeof decoded === "string" && decoded.startsWith(HISTORY_GZIP_PREFIX)) {
+    try {
+      decoded = gunzipSync(Buffer.from(decoded.slice(HISTORY_GZIP_PREFIX.length), "base64")).toString("utf8");
+    } catch {
+      throw new Error("Invalid compressed market history");
+    }
+  }
+
+  for (let i = 0; i < 2 && typeof decoded === "string"; i++) {
     decoded = JSON.parse(decoded);
   }
 
-  if (
-    decoded === null ||
-    decoded === undefined
-  ) {
-    return [];
-  }
-
-  if (!Array.isArray(decoded)) {
-    throw new Error("Invalid market history format");
-  }
-
+  if (decoded === null || decoded === undefined) return [];
+  if (!Array.isArray(decoded)) throw new Error("Invalid market history format");
   return decoded;
+}
+
+function encodeHistory(history: any[]): string {
+  const compressed = gzipSync(Buffer.from(JSON.stringify(history), "utf8"), { level: 6 });
+  return HISTORY_GZIP_PREFIX + compressed.toString("base64");
+}
+
+function compactError(error: unknown): { name: string; message: string } {
+  const name = error instanceof Error ? error.name : "UnknownError";
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  return { name, message: rawMessage.slice(0, 240) };
 }
 
 /* =====================================================
@@ -141,19 +150,19 @@ ATOMIC SAVE
 Compare the current data with the previously read data.
 A concurrent modification causes a retry.
 
-Compare exact stored bytes, without decoding the archive inside Redis.
+Compare only a SHA-1 digest; never resend the complete archive inside EVAL.
 Legacy JSON decoding and daily normalization remain in the application.
 No write occurs when the comparison fails.
 ===================================================== */
 
 const SAVE_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
-if ARGV[3] == 'missing' then
+if ARGV[2] == 'missing' then
   if raw then return 0 end
-elseif not raw or raw ~= ARGV[1] then
+elseif not raw or redis.sha1hex(raw) ~= ARGV[1] then
   return 0
 end
-redis.call('SET', KEYS[1], ARGV[2])
+redis.call('SET', KEYS[1], ARGV[3])
 return 1
 `;
 
@@ -176,10 +185,7 @@ export async function loadMarketHistory(): Promise<any[]> {
       decodeHistory(data)
     );
   } catch (error) {
-    console.error(
-      "Load Market History Error:",
-      error
-    );
+    console.error("Load Market History Error:", compactError(error));
 
     throw error;
   }
@@ -248,9 +254,9 @@ export async function saveMarketSnapshot(
         SAVE_SCRIPT,
         [KEY],
         [
-          current ?? "",
-          JSON.stringify(history),
-          current === null ? "missing" : "present"
+          current === null ? "" : createHash("sha1").update(current).digest("hex"),
+          current === null ? "missing" : "present",
+          encodeHistory(history)
         ]
       );
 
@@ -263,10 +269,7 @@ export async function saveMarketSnapshot(
       "Concurrent snapshot saves exceeded retry limit"
     );
   } catch (error) {
-    console.error(
-      "Save Market Snapshot Error:",
-      error
-    );
+    console.error("Save Market Snapshot Error:", compactError(error));
 
     throw error;
   }
