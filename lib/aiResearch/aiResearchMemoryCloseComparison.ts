@@ -11,6 +11,15 @@ export function relativeMemoryCloseDifferencePct(a:number,b:number):number{
 export function equivalentMemoryCloses(a:number,b:number):boolean{
  return relativeMemoryCloseDifferencePct(a,b)<=MEMORY_CLOSE_RELATIVE_TOLERANCE_PCT;
 }
+export function isMemoryConflictResolvedByCurrentPolicy(flag:unknown):boolean{
+ if(!flag||typeof flag!=='object'||Array.isArray(flag))return false;
+ const evidence=flag as Record<string,unknown>;
+ if(evidence.status==='RESOLVED_WITHIN_RELATIVE_TOLERANCE'||evidence.status==='RESOLVED_WITHIN_ROUNDED_CENT')return true;
+ if(evidence.status!=='MATERIAL_CONFLICT'||!evidence.first||typeof evidence.first!=='object'||Array.isArray(evidence.first)||!evidence.incoming||typeof evidence.incoming!=='object'||Array.isArray(evidence.incoming))return false;
+ const first=evidence.first as Record<string,unknown>,incoming=evidence.incoming as Record<string,unknown>;
+ if(first.conflict===true||incoming.conflict===true||first.market!==incoming.market||first.date!==incoming.date)return false;
+ return typeof first.close==='number'&&typeof incoming.close==='number'&&equivalentMemoryCloses(first.close,incoming.close);
+}
 export function memoryConflictEvidence(flag:unknown){
  if(!flag)return null;
  if(typeof flag==='object'&&flag!==null&&!Array.isArray(flag))return flag;

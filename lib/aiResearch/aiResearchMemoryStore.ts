@@ -1,4 +1,4 @@
-import {MEMORY_CLOSE_RELATIVE_TOLERANCE_PCT,MEMORY_CLOSE_COMPARISON_POLICY} from './aiResearchMemoryCloseComparison';
+import {MEMORY_CLOSE_RELATIVE_TOLERANCE_PCT,MEMORY_CLOSE_COMPARISON_POLICY,isMemoryConflictResolvedByCurrentPolicy} from './aiResearchMemoryCloseComparison';
 import {validDay,finite} from './aiResearchMemoryProtocol';
 import {Redis} from '@upstash/redis';
 import type {MemoryBar,MemoryForecast,makeMemoryRecord} from './aiResearchMemoryProtocol';
@@ -74,7 +74,7 @@ return n`,
  const keys=dates.map(d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error('MEMORY_INVALID_BAR_DATE');return MEMORY_PREFIX+':bar:'+plan.market+':'+d;});
  const [raw,conflicts]=await Promise.all([memoryBounded(redis.mget<Array<MemoryBar|null>>(...keys),timeoutMs),memoryBounded(redis.mget<unknown[]>(...keys.map(k=>k+':conflict')),timeoutMs)]);
  if(raw.some(b=>!b))throw Error('MEMORY_BAR_INDEX_GAP');
- return raw.map((b,i)=>{const flag=conflicts[i]!==null&&typeof conflicts[i]==='object'?conflicts[i] as Record<string,unknown>:{};const resolved=flag.status==='RESOLVED_WITHIN_RELATIVE_TOLERANCE'||flag.status==='RESOLVED_WITHIN_ROUNDED_CENT';return {...b!,conflict:!resolved&&(b!.conflict===true||!!conflicts[i])};});
+ return raw.map((b,i)=>{const flag=conflicts[i]!==null&&typeof conflicts[i]==='object'?conflicts[i] as Record<string,unknown>:{};const resolved=isMemoryConflictResolvedByCurrentPolicy(flag);return {...b!,conflict:!resolved&&(b!.conflict===true||!!conflicts[i])};});
 }
 export async function storeMemoryAssessment(plan:MemoryForecast,assessment:any){
  const redis=Redis.fromEnv();
