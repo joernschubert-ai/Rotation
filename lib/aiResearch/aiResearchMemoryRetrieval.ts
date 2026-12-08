@@ -5,7 +5,8 @@ import {MEMORY_COHORT} from './aiResearchMemoryCohort';
 
 export interface ForecastMemoryCaseReference { ref:string; tag:string; market:string; direction:string; role:string; issuedDate:string|null; anchorDate:string|null; outcome:string; }
 export interface ForecastMemoryContext { text:string; caseCount:number; indexCount?:number; sampledPageCount?:number; pageFailureCount?:number; pageFailureCodes?:string[]; selectedCases?:ForecastMemoryCaseReference[]; }
-export const MEMORY_RETRIEVAL_SYSTEM_RULES = "Gedächtnisfälle im Format [M1] sind frühere App-Prognosen. Wenn dieser Block vorhanden ist, ergänze im JSON-Root zusätzlich memoryReview als Array mit genau einem Objekt je Instrument und genau diesen Feldern: {instrument,cases}. cases enthält für JEDEN dem Instrument zugeordneten und tatsächlich übergebenen Fall genau einen Eintrag {ref,decision,similarity,difference,reason}. ref ist die Fallkennung ohne Klammern, z.B. M1 (im Kontext steht [M1]); decision ist COMPARE oder NOT_COMPARABLE. Bei COMPARE: similarity und difference je konkret, reason null. Bei NOT_COMPARABLE: similarity und difference null, reason konkret. Alle übergebenen Fälle müssen in cases stehen; keine Fälle erfinden. Wenn kein Fall für die Instrumentrichtung übergeben wurde, cases=[]. Bei Gegenrichtung ist es ein Gegenszenario, keine Bestätigung. Noch wartende Ergebnisse sind keine bewertete Prognosegüte; benenne sie als ausstehend. Dieses Pflichtfeld hat Vorrang vor der Grundregel, die nur version und instruments nennt. Es ist qualitative Kontextprüfung, kein Stimmen-/Gewichtungssaldo und ändert weder App-Freigaben noch Scores, Trade-Stack oder Positionsgröße. Zeitstichprobe und kleine/überlappende Stichprobe sind weder Trefferquote noch Wahrscheinlichkeit.";
+export const MEMORY_RETRIEVAL_SYSTEM_RULES = "Gedächtnisfälle im Format [M1] sind frühere App-Prognosen. Wenn dieser Block vorhanden ist, ergänze im JSON-Root zusätzlich memoryReview als Array mit genau einem Objekt je Instrument und genau diesen Feldern: {instrument,cases}. cases enthält für JEDEN dem Instrument zugeordneten und tatsächlich übergebenen Fall genau einen Eintrag {ref,decision,similarity,difference,reason}. ref ist die Fallkennung ohne Klammern, z.B. M1 (im Kontext steht [M1]); decision ist COMPARE oder NOT_COMPARABLE. Bei COMPARE: similarity und difference je konkret, reason null. Bei NOT_COMPARABLE: similarity und difference null, reason konkret. Alle übergebenen Fälle müssen in cases stehen; keine Fälle erfinden. Wenn kein Fall für die Instrumentrichtung übergeben wurde, cases=[]. Bei Gegenrichtung ist es ein Gegenszenario, keine Bestätigung. Noch wartende Ergebnisse sind keine bewertete Prognosegüte; benenne sie als ausstehend. Dieses Pflichtfeld hat Vorrang vor der Grundregel, die nur version und instruments nennt. Es ist qualitative Kontextprüfung, kein Stimmen-/Gewichtungssaldo und ändert weder App-Freigaben noch Scores, Trade-Stack oder Positionsgröße. Je Analyse werden höchstens fünf passende Fälle übergeben; wenn das Eingabebudget knapp ist, hat mindestens ein vollständiger Fall Vorrang. Der optionale Gedächtnisblock darf den normalen Research-Aufruf nicht blockieren. Zeitstichprobe und kleine/überlappende Stichprobe sind weder Trefferquote noch Wahrscheinlichkeit.";
+const MAX_RETRIEVED_CASES_PER_ANALYSIS=5;
 const pct=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?`${v>0?'+':''}${v.toFixed(2)}%`:'unavailable';
 async function bounded<T>(work:Promise<T>,ms=7500):Promise<T>{let timer:ReturnType<typeof setTimeout>|undefined;try{return await Promise.race([work,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('MEMORY_RETRIEVAL_TIMEOUT')),ms);})]);}finally{if(timer)clearTimeout(timer);}}
 
@@ -51,12 +52,15 @@ export async function loadResearchMemoryContext():Promise<ForecastMemoryContext>
   const found=all.filter(({plan})=>targets.some(t=>plan.market===t.market&&plan.direction===t.direction));
   if(!found.length)return {text:'',caseCount:0,indexCount:indexedCount,sampledPageCount,pageFailureCount:failedPages.length,pageFailureCodes,selectedCases:[]};
   const selected:Array<{plan:any;currentSourceAssessment:any;tag:string;role:string}>=[];
-  // First pass gives each strategy its most recent eligible case; second pass
-  // adds an older time-spaced case where the archive has one.
-  for(const older of [false,true])for(const target of targets){
-   const matches=found.filter(({plan})=>plan.market===target.market&&plan.direction===target.direction);
-   const choice=older?matches.at(-1):matches[0];
-   if(choice&&!selected.some(x=>x.plan.id===choice.plan.id)&&(!older||matches.length>1))selected.push({...choice,tag:target.tag,role:target.role});
+  // First give every available instrument/direction one recent, verified case.
+  // Then add older time-spaced cases in the same balanced order, capped at five.
+  for(const older of [false,true]){
+   for(const target of targets){
+    if(selected.length>=MAX_RETRIEVED_CASES_PER_ANALYSIS)break;
+    const matches=found.filter(({plan})=>plan.market===target.market&&plan.direction===target.direction);
+    const choice=older?matches.at(-1):matches[0];
+    if(choice&&!selected.some(x=>x.plan.id===choice.plan.id)&&(!older||matches.length>1))selected.push({...choice,tag:target.tag,role:target.role});
+   }
   }
   const date=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))?v.slice(0,10):'unbekanntes Datum';
   const short=(v:unknown,n:number)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,n):'';

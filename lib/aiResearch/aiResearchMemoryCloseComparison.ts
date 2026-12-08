@@ -1,10 +1,15 @@
-// Compare index closes at the precision presented by the market data (0.01 index point).
-// Provider float revisions below one displayed cent are treated as equivalent.
-export const MEMORY_CLOSE_COMPARISON_POLICY='INDEX_CLOSE_ROUNDED_CENT_V3';
-export const MEMORY_CLOSE_ABSOLUTE_TOLERANCE=0.005;
+// Compare daily index closes after cent normalization, using a small relative tolerance.
+// A 0.01% threshold is one basis point of the index level; it absorbs immaterial provider float revisions.
+export const MEMORY_CLOSE_COMPARISON_POLICY='INDEX_CLOSE_RELATIVE_TOLERANCE_0_01_PCT_V1';
+export const MEMORY_CLOSE_RELATIVE_TOLERANCE_PCT=0.01;
 const cents=(value:number)=>Math.round(value*100);
+export function relativeMemoryCloseDifferencePct(a:number,b:number):number{
+ if(!Number.isFinite(a)||!Number.isFinite(b)||a<=0||b<=0)return Number.POSITIVE_INFINITY;
+ const roundedA=cents(a)/100,roundedB=cents(b)/100,mean=(roundedA+roundedB)/2;
+ return mean>0?Math.abs(roundedA-roundedB)/mean*100:Number.POSITIVE_INFINITY;
+}
 export function equivalentMemoryCloses(a:number,b:number):boolean{
- return Number.isFinite(a)&&Number.isFinite(b)&&a>0&&b>0&&cents(a)===cents(b);
+ return relativeMemoryCloseDifferencePct(a,b)<=MEMORY_CLOSE_RELATIVE_TOLERANCE_PCT;
 }
 export function memoryConflictEvidence(flag:unknown){
  if(!flag)return null;

@@ -138,16 +138,38 @@ async function synthesizeCurrentResearch(input: AIResearchInput, report: AIResea
     } };
   const structuredInput=buildNarrativeFacts(evidence);
   domainConcepts=buildResearchConcepts(structuredInput);
-  let sourceRequest:ReturnType<typeof prepareSourceReview>;
-  // Keep the app's dated evidence primary, while reserving enough room for at least
-  // the summary and one complete selected memory case when a relevant case exists.
+  let sourceRequest:ReturnType<typeof prepareSourceReview>|null=null;
+  // Try to reserve enough space for five compact cases, then one, then none.
+  // Optional memory must never be the reason the ordinary Research request stops.
   const memoryHeader = "\n\n[PROGNOSEGEDÄCHTNIS · GEPRÜFTE VERGLEICHSFÄLLE]\n";
+  const MAX_MEMORY_CONTEXT_CHARS=2200;
   const memoryLines=memoryContext?.text.trim().split(/\r?\n/)??[];
   const firstCaseIndex=memoryLines.findIndex(line=>/^- \[M\d+\]/.test(line));
-  const minimumMemoryBlock=firstCaseIndex>=0?memoryLines.slice(0,firstCaseIndex+1).join('\n'):'';
-  const memoryReserve=memoryContext&&memoryContext.caseCount>0&&minimumMemoryBlock
-    ?Math.min(2200,memoryHeader.length+minimumMemoryBlock.length+96):0;
-  try{sourceRequest=prepareSourceReview(report.appFacts,input.context.task,text(input.context.question,500),memoryReserve);}catch(error){const reason=error instanceof Error?error.message:'';if(reason.startsWith('SOURCE_REVIEW_INPUT_LIMIT:')){let diagnostic:any={};try{diagnostic=JSON.parse(reason.slice('SOURCE_REVIEW_INPUT_LIMIT:'.length));}catch{}const largest=Array.isArray(diagnostic.largestRows)?diagnostic.largestRows.map((row:any)=>row.id+': '+row.characters+' Zeichen').join(', '):'';return unavailable('APP_FACT_INPUT_LIMIT · App-Befundblock '+(diagnostic.characters??'>26.000')+' Zeichen; Grenze '+(diagnostic.maximumCharacters??26000)+'. '+(diagnostic.observationCount??'?')+' Beobachtungen, '+(diagnostic.contextCardCount??'?')+' Kontextkarten. Groesste Faktenzeilen: '+(largest||'nicht verfügbar')+'. Keine KI-Anfrage ausgelöst.');}if(reason==='SOURCE_REVIEW_INPUT_LIMIT')return unavailable('APP_FACT_INPUT_LIMIT · Die App-Belege überschreiten die festgelegte Eingabegrenze von 26.000 Zeichen. Keine KI-Anfrage ausgelöst.');return unavailable('APP_FACT_PREPARATION_FAILED · Die App-Fakten konnten für die Quellenwahl nicht vollständig aufbereitet werden. Keine KI-Anfrage ausgelöst.');}
+  const memoryCaseLines=firstCaseIndex>=0?memoryLines.slice(firstCaseIndex).filter(line=>/^- \[M\d+\]/.test(line)).slice(0,5):[];
+  const memorySummaryLines=firstCaseIndex>=0?memoryLines.slice(0,firstCaseIndex):[];
+  const memoryBlockFor=(count:number)=>[...memorySummaryLines,...memoryCaseLines.slice(0,count)].join('\n');
+  const memoryReserveFor=(count:number)=>memoryContext&&memoryContext.caseCount>0&&memoryCaseLines.length
+    ?Math.min(MAX_MEMORY_CONTEXT_CHARS,memoryHeader.length+memoryBlockFor(count).length+96):0;
+  const reserveOptions=[
+    {mode:'FIVE_CASE_TARGET' as const,reserve:memoryReserveFor(5)},
+    {mode:'ONE_CASE_FALLBACK' as const,reserve:memoryReserveFor(1)},
+    {mode:'NO_MEMORY_RESERVE' as const,reserve:0},
+  ].filter((option,index,all)=>all.findIndex(other=>other.reserve===option.reserve)===index);
+  let memoryReserveMode:'FIVE_CASE_TARGET'|'ONE_CASE_FALLBACK'|'NO_MEMORY_RESERVE'='NO_MEMORY_RESERVE';
+  let sourcePreparationFailure:unknown=null;
+  for(const option of reserveOptions){
+    try{sourceRequest=prepareSourceReview(report.appFacts,input.context.task,text(input.context.question,500),option.reserve);memoryReserveMode=option.mode;break;}
+    catch(error){
+      sourcePreparationFailure=error;
+      const reason=error instanceof Error?error.message:'';
+      if(!reason.startsWith('SOURCE_REVIEW_INPUT_LIMIT:')&&reason!=='SOURCE_REVIEW_INPUT_LIMIT')return unavailable('APP_FACT_PREPARATION_FAILED · Die App-Fakten konnten für die Quellenwahl nicht vollständig aufbereitet werden. Keine KI-Anfrage ausgelöst.');
+    }
+  }
+  if(!sourceRequest){
+    const reason=sourcePreparationFailure instanceof Error?sourcePreparationFailure.message:'';
+    if(reason.startsWith('SOURCE_REVIEW_INPUT_LIMIT:')){let diagnostic:any={};try{diagnostic=JSON.parse(reason.slice('SOURCE_REVIEW_INPUT_LIMIT:'.length));}catch{}const largest=Array.isArray(diagnostic.largestRows)?diagnostic.largestRows.map((row:any)=>row.id+': '+row.characters+' Zeichen').join(', '):'';return unavailable('APP_FACT_INPUT_LIMIT · App-Befundblock '+(diagnostic.characters??'>26.000')+' Zeichen; Grenze '+(diagnostic.maximumCharacters??26000)+'. '+(diagnostic.observationCount??'?')+' Beobachtungen, '+(diagnostic.contextCardCount??'?')+' Kontextkarten. Groesste Faktenzeilen: '+(largest||'nicht verfügbar')+'. Keine KI-Anfrage ausgelöst.');}
+    return unavailable('APP_FACT_INPUT_LIMIT · Die App-Belege überschreiten die festgelegte Eingabegrenze von 26.000 Zeichen. Keine KI-Anfrage ausgelöst.');
+  }
   // Header is declared above so the source pack can reserve its exact space.
   let memoryIncluded = false;
   let memoryCasesIncluded = 0;
@@ -156,7 +178,7 @@ async function synthesizeCurrentResearch(input: AIResearchInput, report: AIResea
     const available = 26000 - sourceRequest.payload.length - memoryHeader.length;
     if (available >= 80) {
       const fullMemoryText = memoryContext.text.trim();
-      const candidate = fullMemoryText.slice(0, Math.min(1800, available));
+      const candidate = fullMemoryText.slice(0, Math.min(MAX_MEMORY_CONTEXT_CHARS, available));
       const boundary = candidate.lastIndexOf("\n");
       // Keep the final case line when the whole context fits. Only discard a
       // trailing partial line when the available input budget cut it off.
@@ -171,8 +193,8 @@ async function synthesizeCurrentResearch(input: AIResearchInput, report: AIResea
   const memoryPageFailures=memoryContext?.pageFailureCount??0;
   const memoryFailureCodes=(memoryContext?.pageFailureCodes??[]).join('_')||'NONE';
   const memoryFound=memoryContext?.caseCount??0;
-  const memoryDiagnostic=`INDEXED_${memoryIndexCount}_PAGES_CHECKED_${memoryPagesChecked}_PAGE_FAILURES_${memoryPageFailures}_${memoryFailureCodes}_FOUND_${memoryFound}`;
-  quality.normalizations.push(memoryIncluded ? `FORECAST_MEMORY_RETRIEVAL_V6_${memoryDiagnostic}_INCLUDED_${memoryCasesIncluded}` : memoryContext?.caseCount === -1 ? `FORECAST_MEMORY_RETRIEVAL_V6_READ_UNAVAILABLE_${memoryDiagnostic}` : memoryFound > 0 ? `FORECAST_MEMORY_RETRIEVAL_V6_${memoryDiagnostic}_OMITTED_INPUT_BUDGET` : `FORECAST_MEMORY_RETRIEVAL_V6_${memoryDiagnostic}`);
+  const memoryDiagnostic=`INDEXED_${memoryIndexCount}_PAGES_CHECKED_${memoryPagesChecked}_PAGE_FAILURES_${memoryPageFailures}_${memoryFailureCodes}_FOUND_${memoryFound}_RESERVE_${memoryReserveMode}`;
+  quality.normalizations.push(memoryIncluded ? `FORECAST_MEMORY_RETRIEVAL_V7_${memoryDiagnostic}_INCLUDED_${memoryCasesIncluded}` : memoryContext?.caseCount === -1 ? `FORECAST_MEMORY_RETRIEVAL_V7_READ_UNAVAILABLE_${memoryDiagnostic}` : memoryFound > 0 ? `FORECAST_MEMORY_RETRIEVAL_V7_${memoryDiagnostic}_OMITTED_INPUT_BUDGET` : `FORECAST_MEMORY_RETRIEVAL_V7_${memoryDiagnostic}`);
   const identity = JSON.stringify({sourcePayloadHash:createHash("sha256").update(sourceRequest.payload).digest("hex"),model:MODEL,transportProfile:RESEARCH_TRANSPORT_PROFILE,generationProfile:SYNTHESIS_GENERATION_PROFILE,prompt:effectiveSystemPrompt,domainVersion:CONCEPT_VERSION,contractVersion:SYNTHESIS_CONTRACT,snapshotTimestamp,task:input.context.task,
     question:text(input.context.question,500),appFactsPolicy:APP_FACTS_POLICY,appFacts:report.appFacts??null,...structuredInput});
   let payload=sourceRequest.payload;
