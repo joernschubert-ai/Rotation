@@ -139,11 +139,16 @@ async function synthesizeCurrentResearch(input: AIResearchInput, report: AIResea
   const structuredInput=buildNarrativeFacts(evidence);
   domainConcepts=buildResearchConcepts(structuredInput);
   let sourceRequest:ReturnType<typeof prepareSourceReview>;
-  // Give the app's dated facts first claim on the model input. Memory is an optional
-  // add-on below and receives only whatever budget remains after the app payload.
-  const memoryReserve=0;
-  try{sourceRequest=prepareSourceReview(report.appFacts,input.context.task,text(input.context.question,500),memoryReserve);}catch(error){const reason=error instanceof Error?error.message:'';if(reason.startsWith('SOURCE_REVIEW_INPUT_LIMIT:')){let diagnostic:any={};try{diagnostic=JSON.parse(reason.slice('SOURCE_REVIEW_INPUT_LIMIT:'.length));}catch{}const largest=Array.isArray(diagnostic.largestRows)?diagnostic.largestRows.map((row:any)=>row.id+': '+row.characters+' Zeichen').join(', '):'';return unavailable('APP_FACT_INPUT_LIMIT · App-Befundblock '+(diagnostic.characters??'>26.000')+' Zeichen; Grenze '+(diagnostic.maximumCharacters??26000)+'. '+(diagnostic.observationCount??'?')+' Beobachtungen, '+(diagnostic.contextCardCount??'?')+' Kontextkarten. Groesste Faktenzeilen: '+(largest||'nicht verfügbar')+'. Keine KI-Anfrage ausgelöst.');}if(reason==='SOURCE_REVIEW_INPUT_LIMIT')return unavailable('APP_FACT_INPUT_LIMIT · Die App-Belege überschreiten die festgelegte Eingabegrenze von 26.000 Zeichen. Keine KI-Anfrage ausgelöst.');return unavailable('APP_FACT_PREPARATION_FAILED · Die App-Fakten konnten für die Quellenwahl nicht vollständig aufbereitet werden. Keine KI-Anfrage ausgelöst.');}
+  // Keep the app's dated evidence primary, while reserving enough room for at least
+  // the summary and one complete selected memory case when a relevant case exists.
   const memoryHeader = "\n\n[PROGNOSEGEDÄCHTNIS · GEPRÜFTE VERGLEICHSFÄLLE]\n";
+  const memoryLines=memoryContext?.text.trim().split(/\r?\n/)??[];
+  const firstCaseIndex=memoryLines.findIndex(line=>/^- \[M\d+\]/.test(line));
+  const minimumMemoryBlock=firstCaseIndex>=0?memoryLines.slice(0,firstCaseIndex+1).join('\n'):'';
+  const memoryReserve=memoryContext&&memoryContext.caseCount>0&&minimumMemoryBlock
+    ?Math.min(2200,memoryHeader.length+minimumMemoryBlock.length+96):0;
+  try{sourceRequest=prepareSourceReview(report.appFacts,input.context.task,text(input.context.question,500),memoryReserve);}catch(error){const reason=error instanceof Error?error.message:'';if(reason.startsWith('SOURCE_REVIEW_INPUT_LIMIT:')){let diagnostic:any={};try{diagnostic=JSON.parse(reason.slice('SOURCE_REVIEW_INPUT_LIMIT:'.length));}catch{}const largest=Array.isArray(diagnostic.largestRows)?diagnostic.largestRows.map((row:any)=>row.id+': '+row.characters+' Zeichen').join(', '):'';return unavailable('APP_FACT_INPUT_LIMIT · App-Befundblock '+(diagnostic.characters??'>26.000')+' Zeichen; Grenze '+(diagnostic.maximumCharacters??26000)+'. '+(diagnostic.observationCount??'?')+' Beobachtungen, '+(diagnostic.contextCardCount??'?')+' Kontextkarten. Groesste Faktenzeilen: '+(largest||'nicht verfügbar')+'. Keine KI-Anfrage ausgelöst.');}if(reason==='SOURCE_REVIEW_INPUT_LIMIT')return unavailable('APP_FACT_INPUT_LIMIT · Die App-Belege überschreiten die festgelegte Eingabegrenze von 26.000 Zeichen. Keine KI-Anfrage ausgelöst.');return unavailable('APP_FACT_PREPARATION_FAILED · Die App-Fakten konnten für die Quellenwahl nicht vollständig aufbereitet werden. Keine KI-Anfrage ausgelöst.');}
+  // Header is declared above so the source pack can reserve its exact space.
   let memoryIncluded = false;
   let memoryCasesIncluded = 0;
   let includedMemoryRefs:string[]=[];
